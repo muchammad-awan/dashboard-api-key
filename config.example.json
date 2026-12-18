@@ -1,0 +1,13 @@
+{
+  "refresh_minutes": 30,
+  "accounts": [
+    { "provider": "openrouter",  "name": "OpenRouter",         "env": "OPENROUTER_API_KEY" },
+    { "provider": "groq",        "name": "Groq",               "env": "GROQ_API_KEY" },
+    { "provider": "deepseek",    "name": "DeepSeek",           "env": "DEEPSEEK_API_KEY" },
+    { "provider": "anthropic",   "name": "Claude API",         "env": "ANTHROPIC_API_KEY" },
+    { "provider": "claude_code", "name": "Claude Code (langganan)" },
+    { "provider": "codex",       "name": "Codex (ChatGPT)" },
+    { "provider": "gemini",      "name": "Gemini",             "env": "GEMINI_API_KEY" },
+    { "provider": "openai",      "name": "OpenAI API",         "env": "OPENAI_API_KEY" }
+  ]
+}
