@@ -62,7 +62,7 @@ Setelah itu **tutup dan buka lagi PowerShell**. Kalau `python` masih tidak diken
 ## Mulai cepat
 
 ```bash
-git clone https://github.com/awan-vibecoder/dashboard-api-key.git
+git clone https://github.com/muchammad-awan/dashboard-api-key.git
 cd dashboard-api-key
 
 cp .env.example .env              # Windows: copy .env.example .env
