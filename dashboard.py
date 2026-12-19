@@ -15,19 +15,26 @@ OUT = ROOT / "output"
 class Err(Exception):
     """Pesan error aman ditampilkan (tidak pernah berisi key)."""
 
+    def __init__(self, message, *, status=None):
+        super().__init__(message)
+        self.status = status
+
 
 def load_env():
+    env = {}
     p = ROOT / ".env"
     if p.exists():
-        for line in p.read_text(encoding="utf-8").splitlines():
+        for line in p.read_text(encoding="utf-8-sig").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
+                env.setdefault(k.strip(), v.strip().strip("\"'"))
+    env.update(os.environ)
+    return env
 
 
 def need_key(acc):
-    k = os.environ.get(acc.get("env", ""), "")
+    k = acc.get("_api_key", os.environ.get(acc.get("env", ""), "").strip())
     if not k:
         raise Err(f"Variabel {acc.get('env') or '(env belum diisi di config.json)'} kosong di .env")
     return k
@@ -47,7 +54,7 @@ def call(url, headers=None, body=None):
     except Exception as e:
         raise Err(f"Tidak bisa terhubung ({type(e).__name__})")
     if code in (401, 403):
-        raise Err(f"Key ditolak (HTTP {code})")
+        raise Err(f"Key ditolak (HTTP {code})", status=code)
     if code >= 400 and code != 429:
         raise Err(f"Layanan membalas HTTP {code}")
     try:
@@ -122,10 +129,26 @@ def hdr_rows(hd, lim_fmt, rem_fmt):
 
 @checker("groq")
 def _groq(a):
-    body = {"model": a.get("model", "llama-3.1-8b-instant"), "max_tokens": 1,
+    model = a.get("model") or "openai/gpt-oss-20b"
+    body = {"model": model, "max_completion_tokens": 1,
             "messages": [{"role": "user", "content": "hi"}]}
-    hd = call("https://api.groq.com/openai/v1/chat/completions", bearer(need_key(a)), body)[1]
-    return hdr_rows(hd, "x-ratelimit-limit-{}", "x-ratelimit-remaining-{}")
+    if model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+        body.update(reasoning_effort="low", max_completion_tokens=16)
+    key = need_key(a)
+    try:
+        code, hd, _ = call("https://api.groq.com/openai/v1/chat/completions", bearer(key), body)
+    except Err as e:
+        if e.status == 401:
+            env = a.get("env") or "GROQ_API_KEY"
+            source = "environment server" if env in os.environ else ".env"
+            raise Err(f"Key Groq ditolak (HTTP 401). Periksa {env} di {source}.") from None
+        if e.status == 403:
+            raise Err("Akses Groq ditolak (HTTP 403). Periksa izin proyek dan model di Groq Console.") from None
+        raise
+    rows = hdr_rows(hd, "x-ratelimit-limit-{}", "x-ratelimit-remaining-{}")
+    if code == 429 and rows[0]["pct"] is None:
+        return [dict(window="Status", pct=None, detail="Rate limit tercapai (HTTP 429)")]
+    return rows
 
 
 @checker("anthropic")
@@ -136,11 +159,18 @@ def _anthropic(a):  # count_tokens gratis, tetap mengembalikan header rate limit
     return hdr_rows(hd, "anthropic-ratelimit-{}-limit", "anthropic-ratelimit-{}-remaining")
 
 
+def cli_path(a):
+    if a.get("path"):
+        return Path(a["path"])
+    if a["provider"] == "claude_code":
+        return Path.home() / ".claude" / ".credentials.json"
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
+
+
 @checker("claude_code")  # EKSPERIMENTAL: endpoint tidak resmi
 def _claude_code(a):
-    p = Path(a.get("path") or Path.home() / ".claude" / ".credentials.json")
     try:
-        tok = json.loads(p.read_text(encoding="utf-8"))["claudeAiOauth"]["accessToken"]
+        tok = json.loads(cli_path(a).read_text(encoding="utf-8"))["claudeAiOauth"]["accessToken"]
     except Exception:
         raise Err("Login Claude Code tidak ditemukan (jalankan `claude`, lalu /login)")
     js = call("https://api.anthropic.com/api/oauth/usage", {**bearer(tok), "anthropic-beta": "oauth-2025-04-20"})[2]
@@ -153,9 +183,8 @@ def _claude_code(a):
 
 @checker("codex")  # EKSPERIMENTAL: endpoint tidak resmi
 def _codex(a):
-    p = Path(a.get("path") or Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json")
     try:
-        t = json.loads(p.read_text(encoding="utf-8"))["tokens"]
+        t = json.loads(cli_path(a).read_text(encoding="utf-8"))["tokens"]
         h = bearer(t["access_token"])
     except Exception:
         raise Err("Login Codex tidak ditemukan (jalankan `codex login`)")
@@ -180,6 +209,19 @@ VALIDATE = {
     "xai": ("https://api.x.ai/v1/models", bearer),
     "mistral": ("https://api.mistral.ai/v1/models", bearer),
 }
+
+
+@checker("nvidia")
+def _nvidia(a):
+    rpm = a.get("rpm")
+    if rpm is not None and (type(rpm) is not int or rpm < 1):
+        raise Err("Isi rpm NVIDIA di config.json dengan bilangan bulat positif.")
+    code, _, _ = call("https://integrate.api.nvidia.com/v1/models", bearer(need_key(a)))
+    detail = "Rate limit tercapai (HTTP 429)" if code == 429 else "Katalog tersedia, key belum terverifikasi"
+    rows = [dict(window="Status", pct=None, detail=detail)]
+    if rpm is not None:
+        rows.insert(1 if code == 429 else 0, dict(window="Batas request", pct=None, detail=f"{rpm} RPM (manual)"))
+    return rows
 
 
 def _validator(a, url, hf):
@@ -322,6 +364,8 @@ clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(1
 .pil{display:flex;gap:4px;padding:4px;background:var(--s1);border:1px solid var(--ln);border-radius:6px;flex-wrap:wrap}
 .pil button{padding:6px 14px;border-radius:4px;text-transform:uppercase;letter-spacing:.06em;font-size:12px;font-weight:600;color:var(--mu);text-align:center}
 .pil button:hover{background:var(--s2)}.pil button.on{background:linear-gradient(90deg,#2f6fe0,#6a3df0);color:#fff}
+.pil button:disabled{opacity:.65;cursor:wait}
+#refreshStatus:empty{display:none}
 #gaya{display:none}body.hp.om #gaya{display:flex}
 body.om #rentang,body.om #urut,body.hp.om #saring{display:none}
 .ikon{display:inline-grid;place-items:center;width:18px;height:18px;margin-right:6px;border-radius:5px;font:800 9px/1 var(--mono);color:#fff;vertical-align:-3px}
@@ -519,7 +563,8 @@ body.terang #boot{background:#f3f5fc;color:#1d2440}
 <header><div class="unit"><i class="led"></i><span>MONITOR-01</span><span class="sep"></span><span id="moodTeks"></span></div>
 <h1 id="h1"></h1><div class="h1garis"></div><div class="sub" id="update"></div></header>
 <div class="ringkas" id="ringkas"></div>
-<div class="alat"><div class="pil" id="tampil"></div><div class="pil" id="gaya"></div><div class="pil" id="rentang"></div><div class="pil" id="saring"></div><div class="pil" id="urut"></div><div class="pil" id="tema"></div></div>
+<div class="alat"><div class="pil" id="tampil"></div><div class="pil" id="gaya"></div><div class="pil" id="rentang"></div><div class="pil" id="saring"></div><div class="pil" id="urut"></div><div class="pil" id="tema"></div><div class="pil"><button type="button" id="refresh" class="on">Refresh</button></div></div>
+<p class="sub" id="refreshStatus" role="status"></p>
 <div id="isi"></div>
 </main>
 <dialog id="detail"></dialog>
@@ -537,7 +582,7 @@ const warna=v=>v>50?OK:v>20?WARN:BAD;
 const status=v=>v>50?"Aman":v>20?"Menipis":v>0?"Hampir habis":"Habis";
 const PROV={openrouter:["OpenRouter","OR","#6366f1"],groq:["Groq","GQ","#f55036"],deepseek:["DeepSeek","DS","#4d6bfe"],
 anthropic:["Claude API","AN","#d97757"],claude_code:["Claude Code","CC","#d97757"],codex:["Codex","CX","#6a3df0"],gemini:["Gemini","GM","#3b82f6"],
-openai:["OpenAI","OA","#10a37f"],xai:["xAI","XA","#6b7280"],mistral:["Mistral","MI","#fa5310"],moonshot:["Moonshot","MS","#16a1ff"]};
+openai:["OpenAI","OA","#10a37f"],xai:["xAI","XA","#6b7280"],mistral:["Mistral","MI","#fa5310"],moonshot:["Moonshot","MS","#16a1ff"],nvidia:["NVIDIA","NV","#76b900"]};
 const prov=p=>PROV[p]||[p,String(p||"?").slice(0,2).toUpperCase(),"#64748b"];
 const ikon=p=>{const s=el("span","ikon",prov(p)[1]);s.style.background=prov(p)[2];return s};
 const MOOD_TEKS={normal:"Normal",waspada:"Peringatan",kritis:"Kritis"};
@@ -841,7 +886,8 @@ function bukaDetail(n,arah){
   curNode=n;dlg.textContent="";dlg.className=n.rows.length>1?"":"satu";
   const dl=daftarNav(),ix=dl.indexOf(n),nav=dl.length>1&&ix>=0,led=el("i","led");
   const tag=el("div","dlg-tag");
-  tag.append(led,document.createTextNode("LINK // "+prov(n.prov)[0].toUpperCase()+" // "+(n.err?"ERROR":n.rows.length+" LIMIT")));
+  const limit=n.rows.filter(r=>r.pct!=null).length;
+  tag.append(led,document.createTextNode("LINK // "+prov(n.prov)[0].toUpperCase()+" // "+(n.err?"ERROR":limit?limit+" LIMIT":"INFO")));
   if(nav)tag.append(el("span","dlg-c",p2(ix+1)+"/"+p2(dl.length)));
   const jb=el("div","besar");jb.append(ikon(n.prov),document.createTextNode(n.nama));
   const ed=el("button","ed","\u270e");ed.type="button";ed.title="Ganti nama";ed.setAttribute("aria-label","Ganti nama akun");
@@ -920,7 +966,7 @@ function isiHeader(){
 function gambar(){
   const hp=modeHP(),isi=$("isi");document.body.classList.toggle("hp",hp);document.body.classList.toggle("om",atur.tampil==="Orbit");
   isi.textContent="";
-  if(!nodes.length){isi.append(el("p","kosong","Belum ada akun di config.json."));return}
+  if(!nodes.length){isi.append(el("p","kosong","Belum ada akun aktif. Isi API key di .env atau login lewat CLI."));return}
   const daftar=nodes.filter(n=>atur.saring==="Semua"||atur.saring===n.prov);
   if(atur.tampil==="Orbit")isi.append(buatOrbit(daftar),panelBawah());else isi.append(...buatKartu(daftar),panelBawah());
 }
@@ -937,6 +983,7 @@ tombol("tampil","tampil",[["Orbit","Orbit"],["Kartu","Kartu"]]);
 tombol("gaya","gaya",[["Tangga","Tangga"],["Bagan","Pohon"]]);
 tombol("rentang","jam",[["24 jam",24],["7 hari",168],["30 hari",720]]);
 const provAda=[];for(const n of nodes)if(!provAda.includes(n.prov))provAda.push(n.prov);
+if(!provAda.includes(atur.saring))atur.saring="Semua";
 tombol("saring","saring",[["Semua","Semua"],...provAda.map(p=>[prov(p)[0],p])]);
 tombol("tema","tema",[["Gelap","gelap"],["Terang","terang"]]);
 tombol("urut","urut",[["Urutan biasa","Bawaan"],["Paling sedikit","Paling sedikit"],["Paling banyak","Paling banyak"]]);
@@ -961,19 +1008,37 @@ setInterval(()=>{document.querySelectorAll("[data-reset]").forEach(e=>{e.textCon
   const tutup=()=>{b.classList.add("pergi");setTimeout(()=>b.remove(),600)};
   setTimeout(tutup,1700);b.onclick=tutup;
 })();
-setInterval(()=>{if(!dlg.open)location.reload()},Math.max(1,CFG.refresh)*60000+15000);
+const refreshButton=$("refresh"), refreshStatus=$("refreshStatus");
+refreshButton.onclick=async()=>{
+  if(!CFG.served||location.protocol==="file:"){location.reload();return}
+  refreshButton.disabled=true;
+  refreshStatus.textContent="Memeriksa akun…";
+  try{
+    const r=await fetch("refresh",{method:"POST",headers:{"Content-Type":"application/json"}});
+    if(r.status===409){refreshStatus.textContent="Pembaruan sedang berjalan. Coba lagi sebentar.";return}
+    if(!r.ok)throw new Error();
+    const url=new URL(location.href);
+    url.searchParams.set("refresh",Date.now());
+    location.replace(url);
+  }catch(e){
+    refreshStatus.textContent="Gagal memperbarui dashboard. Coba lagi.";
+  }finally{
+    refreshButton.disabled=false;
+  }
+};
+setInterval(()=>{if(!dlg.open&&!refreshButton.disabled)location.reload()},Math.max(1,CFG.refresh)*60000+15000);
 </script></body></html>
 """
 
 
-def render(results, refresh, cfg=None, hist=None, names=None):
+def render(results, refresh, cfg=None, hist=None, names=None, served=False):
     cfg = cfg or {}
     names = names or {}
     data = [dict(name=r["name"], alias=names.get(r["name"], ""), provider=r["provider"], error=r["error"],
                  rows=[dict(window=w["window"], pct=w["pct"], detail=w["detail"]) for w in r["rows"]]) for r in results]
     title = str(cfg.get("title") or "Dashboard API Key")
     meta = dict(title=title, hub=str(cfg.get("hub_name") or "API KEY"), hubImg=hub_image(cfg), refresh=refresh, boot=cfg.get("boot_intro", True) is not False,
-                gen=datetime.now().strftime("%d/%m %H:%M"), genTs=int(time.time() * 1000))
+                gen=datetime.now().strftime("%d/%m %H:%M"), genTs=int(time.time() * 1000), served=served)
 
     def js(o):  # aman ditanam di <script>: "<" di-escape agar "</script>" tidak bisa muncul dari data
         return json.dumps(o, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
@@ -982,13 +1047,25 @@ def render(results, refresh, cfg=None, hist=None, names=None):
     return re.sub(r"__(TITLE|CFG|DATA|HIST)__", lambda m: vals[m.group(1)], TEMPLATE)
 
 
-def generate(cfg_path):
+def generate(cfg_path, *, demo=False, served=False):
     cfg = json.loads(Path(cfg_path).read_text(encoding="utf-8"))
-    accounts = cfg.get("accounts", [])
+    refresh = max(1, int(cfg.get("refresh_minutes", 30)))
+    accounts = []
+    env = {} if demo else load_env()
+    for acc in cfg.get("accounts", []):
+        provider = acc.get("provider")
+        if demo or provider not in CHECKERS:
+            accounts.append(acc)
+        elif provider in ("claude_code", "codex"):
+            if cli_path(acc).is_file():
+                accounts.append(acc)
+        else:
+            key = env.get(acc.get("env"), "").strip()
+            if key:
+                accounts.append(dict(acc, _api_key=key))
     with ThreadPoolExecutor(max_workers=8) as ex:
         results = list(ex.map(check, accounts))
     OUT.mkdir(exist_ok=True)
-    refresh = int(cfg.get("refresh_minutes", 30))
     new = not (OUT / "history.csv").exists()
     with open(OUT / "history.csv", "a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -998,7 +1075,12 @@ def generate(cfg_path):
         for r in results:
             for x in r["rows"]:
                 w.writerow([now, r["name"], x["window"], "" if x["pct"] is None else round(x["pct"], 1)])
-    (OUT / "index.html").write_text(render(results, refresh, cfg, load_history(), load_names()), encoding="utf-8")
+    history = load_history()
+    visible = {f'{r["name"]}|{w["window"]}' for r in results for w in r["rows"]}
+    tmp = OUT / "index.html.tmp"
+    tmp.write_text(render(results, refresh, cfg, {k: v for k, v in history.items() if k in visible},
+                          load_names(), served=served), encoding="utf-8")
+    os.replace(tmp, OUT / "index.html")
     return refresh, results
 
 
@@ -1044,6 +1126,8 @@ def setup_demo():
         "codex": [dict(window="5 jam", pct=100, detail=_demo_reset(5)),
                   dict(window="Mingguan", pct=64, detail=_demo_reset(120))],
         "gemini": [dict(window="Status", pct=None, detail="Key valid")],
+        "nvidia": [dict(window="Batas request", pct=None, detail="40 RPM (manual)"),
+                   dict(window="Status", pct=None, detail="Katalog tersedia, key belum terverifikasi")],
         "openai": [dict(window="Status", pct=None, detail="Key valid (sedang kena rate limit)")],
     }
 
@@ -1056,7 +1140,8 @@ def setup_demo():
         CHECKERS[p] = fake_checker
     accounts = [dict(provider=p, name=n + " (demo)") for p, n in (
         ("openrouter", "OpenRouter"), ("groq", "Groq"), ("deepseek", "DeepSeek"), ("anthropic", "Claude API"),
-        ("claude_code", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini"), ("openai", "OpenAI API"))]
+        ("claude_code", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini"), ("nvidia", "NVIDIA"),
+        ("openai", "OpenAI API"))]
     accounts.append(dict(provider="groq", name="Groq akun 2 (demo error)", demo_error="Key ditolak (HTTP 401)"))
     OUT = ROOT / "output" / "demo"  # terpisah dari output asli, history.csv asli tidak tersentuh
     OUT.mkdir(parents=True, exist_ok=True)
@@ -1078,20 +1163,25 @@ def main():
         a.config = setup_demo()
     elif not Path(a.config).exists():
         raise SystemExit("config.json belum ada. Salin config.example.json menjadi config.json lalu edit.")
-    else:
-        load_env()
-    refresh, _ = generate(a.config)
+    update = partial(generate, a.config, demo=a.demo, served=a.serve)
+    refresh, _ = update()
     print("Dashboard dibuat:", OUT / "index.html")
     if not a.serve:
         return
 
+    update_lock = threading.Lock()
+
     def loop():
         while True:
             time.sleep(refresh * 60)
+            if not update_lock.acquire(blocking=False):
+                continue
             try:
-                generate(a.config)
+                update()
             except Exception as ex:
                 print("Gagal memperbarui:", ex)
+            finally:
+                update_lock.release()
     threading.Thread(target=loop, daemon=True).start()
 
     class Quiet(SimpleHTTPRequestHandler):
@@ -1107,14 +1197,26 @@ def main():
             self.end_headers()
             self.wfile.write(b)
 
-        def do_POST(self):  # ganti nama tampilan akun: POST /rename {"key": nama_di_config, "name": nama_baru ("" = reset)}
-            if self.path.split("?")[0] != "/rename":
+        def do_POST(self):
+            path = self.path.split("?")[0]
+            if path not in ("/rename", "/refresh"):
                 return self.end_json(404, {"ok": False})
             org = self.headers.get("Origin")
             if org and urlparse(org).netloc != self.headers.get("Host"):
                 return self.end_json(403, {"ok": False, "error": "origin"})
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
                 return self.end_json(415, {"ok": False})
+            if path == "/refresh":
+                if not update_lock.acquire(blocking=False):
+                    return self.end_json(409, {"ok": False})
+                try:
+                    update()
+                except Exception as ex:
+                    print("Gagal memperbarui:", ex)
+                    return self.end_json(500, {"ok": False})
+                finally:
+                    update_lock.release()
+                return self.end_json(200, {"ok": True})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 if not 0 < n <= 4096:

@@ -8,6 +8,7 @@
     { "provider": "claude_code", "name": "Claude Code (langganan)" },
     { "provider": "codex",       "name": "Codex (ChatGPT)" },
     { "provider": "gemini",      "name": "Gemini",             "env": "GEMINI_API_KEY" },
+    { "provider": "nvidia",      "name": "NVIDIA",             "env": "NVIDIA_API_KEY", "rpm": null },
     { "provider": "openai",      "name": "OpenAI API",         "env": "OPENAI_API_KEY" }
   ]
 }

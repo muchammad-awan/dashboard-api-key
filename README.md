@@ -16,6 +16,7 @@ Tema gelap bergaya HUD dengan tombol di bawah ringkasan:
 - Panel **Reset berikutnya** (timeline hitung mundur) dan **Status akun** di bagian bawah. Pilihan tampilan diingat di browser.
 - **Ganti nama akun**: buka kartu, klik ikon ✎ di samping nama, ketik nama baru, Enter. Kosongkan lalu simpan untuk kembali ke nama asli. Dengan `--serve` nama tersimpan di `output/names.json` (`config.json` dan riwayat grafik tidak berubah). Tanpa `--serve` (file dibuka langsung) nama hanya tersimpan di browser itu. Catatan: dengan `--host 0.0.0.0`, siapa pun di WiFi yang sama bisa mengganti nama.
 - Tema **Gelap** (bawaan) dan **Terang**: tombolnya ada di baris tombol, pilihannya diingat di browser.
+- **Refresh** langsung mengecek ulang akun saat dashboard dijalankan dengan `--serve`. Kalau halaman HTML dibuka langsung, tombol memuat ulang hasil yang sudah dibuat.
 
 Bagan memakai `output/history.csv`, yang bertambah satu baris per limit setiap dashboard diperbarui (30 hari terakhir ditampilkan). Saat baru dipakai, bagan masih kosong dan terisi seiring update berjalan.
 
@@ -34,13 +35,22 @@ Opsi tampilan di `config.json` (semuanya opsional):
 | Provider (`provider`) | Yang ditampilkan | Sumber |
 |---|---|---|
 | `openrouter` | Sisa kredit key, kuota model gratis harian | API resmi |
-| `groq` | Sisa request & token (rate limit) | Header resmi |
+| `groq` | Sisa request harian & token per menit | Header resmi dari satu permintaan inferensi kecil per cek |
 | `anthropic` | Sisa request & token (Claude API key) | Header resmi (`count_tokens`, gratis) |
 | `deepseek` | Saldo | API resmi |
 | `moonshot` | Saldo (Kimi) | API resmi |
 | `claude_code` | Sisa sesi 5 jam & mingguan (langganan) | ⚠️ Tidak resmi |
 | `codex` | Sisa kuota 5 jam & mingguan (ChatGPT) | ⚠️ Tidak resmi |
-| `openai`, `gemini`, `xai`, `mistral` | Hanya cek key masih valid | API resmi (tidak ada API kuota) |
+| `openai`, `gemini`, `xai`, `mistral` | Status key | Daftar model melalui API resmi |
+| `nvidia` | Status katalog model dan batas request jika diisi manual | API katalog publik dan `rpm` dari `config.json` |
+
+Cek Gemini dan NVIDIA membaca daftar model tanpa memakai token inferensi. Kuota Gemini berlaku per proyek dan dapat dilihat di [Google AI Studio](https://aistudio.google.com/rate-limit). Endpoint daftar model Gemini dan NVIDIA tidak memberikan angka sisa kuota ke dashboard.
+
+Model bawaan untuk mengecek Groq adalah `openai/gpt-oss-20b`. Kalau `config.json` masih menetapkan `"model": "llama-3.1-8b-instant"` di akun Groq, hapus opsi itu untuk memakai bawaan atau isi dengan model chat yang tersedia di akunmu.
+
+Kalau Groq mengembalikan **HTTP 401**, periksa apakah `env` akun Groq di `config.json` menunjuk ke variabel yang berisi key aktif dari [Groq Console](https://console.groq.com/keys). Dengan konfigurasi contoh, variabelnya `GROQ_API_KEY`. Kalau nilai lama sudah disetel di environment terminal, nilai itu didahulukan dari `.env`. Untuk memakai nilai dari `.env` di PowerShell, jalankan `Remove-Item Env:GROQ_API_KEY -ErrorAction SilentlyContinue` di terminal tempat kamu akan menjalankan ulang server.
+
+Untuk NVIDIA Build, penyedia menyatakan bahwa batas trial berbeda per model dan batas maksimum akun bisa dilihat di menu akun kanan atas. Endpoint katalog yang dicek dashboard tidak mengembalikan angka sisa limit inferensi. [Penjelasan NVIDIA](https://forums.developer.nvidia.com/t/request-more-4-000-credits-option-on-build-nvidia-com/344567)
 
 ⚠️ Endpoint "tidak resmi" bisa berubah atau berhenti bekerja kapan saja.
 
@@ -67,7 +77,7 @@ cd dashboard-api-key
 
 cp .env.example .env              # Windows: copy .env.example .env
 cp config.example.json config.json
-# isi key di .env, hapus akun yang tidak dipakai dari config.json
+# isi key di .env. Akun dengan key kosong otomatis disembunyikan
 
 python dashboard.py               # hasil: output/index.html (buka di browser)
 python dashboard.py --serve       # web server + auto-update, buka http://localhost:8765
@@ -86,7 +96,7 @@ Lalu buka **http://localhost:8765**. Yang bisa dicoba: tombol Orbit/Kartu, Gelap
 
 Mode demo memakai data palsu: tidak butuh `.env`, `config.json`, maupun internet. Hasilnya ditulis ke `output/demo/`, terpisah dari output dan `history.csv` asli.
 
-`claude_code` dan `codex` tidak butuh key di `.env`; keduanya membaca login CLI yang sudah ada (`~/.claude/.credentials.json` dan `~/.codex/auth.json`). Di macOS, login Claude Code disimpan di Keychain sehingga `claude_code` belum bisa dibaca.
+`claude_code` dan `codex` membaca file login CLI (`~/.claude/.credentials.json` dan `~/.codex/auth.json`) dan tampil jika file itu tersedia. Di macOS, login Claude Code disimpan di Keychain sehingga `claude_code` belum bisa dibaca.
 
 ## Format `config.json`
 
@@ -94,11 +104,14 @@ Mode demo memakai data palsu: tidak butuh `.env`, `config.json`, maupun internet
 { "refresh_minutes": 30,
   "accounts": [
     { "provider": "openrouter", "name": "OpenRouter kerja", "env": "OPENROUTER_API_KEY" },
-    { "provider": "openrouter", "name": "OpenRouter pribadi", "env": "OPENROUTER_API_KEY_2" }
+    { "provider": "openrouter", "name": "OpenRouter pribadi", "env": "OPENROUTER_API_KEY_2" },
+    { "provider": "nvidia", "name": "NVIDIA", "env": "NVIDIA_API_KEY", "rpm": 40 }
   ] }
 ```
 
 Satu provider boleh dipakai berkali-kali (beberapa key/akun). `env` = nama variabel di `.env`. Opsional: `model` (groq/anthropic), `path` (lokasi file login codex/claude_code).
+
+Untuk NVIDIA, isi `rpm` dengan batas request per menit yang tertera di akunmu. Angka `40` di atas hanya contoh. Gunakan bilangan bulat positif, atau hilangkan `rpm` maupun isi `null` jika belum tahu batasnya. Dashboard menampilkan angka itu sebagai **batas manual** tanpa persentase sisa. Simpan `config.json` lalu klik **Refresh** jika memakai `--serve`, atau jalankan ulang `python dashboard.py` jika memakai server statis.
 
 ## Jalan otomatis
 
@@ -106,9 +119,53 @@ Satu provider boleh dipakai berkali-kali (beberapa key/akun). `env` = nama varia
 - **Linux/macOS**: `*/30 * * * * python3 /path/dashboard.py` (crontab)
 - Atau biarkan `--serve` berjalan; ia memperbarui sendiri tiap `refresh_minutes`.
 
-## Buka dari HP
+## Hosting lokal
 
-`python dashboard.py --serve --host 0.0.0.0` lalu buka `http://IP-PC:8765` dari HP di WiFi yang sama. Jangan dipakai di WiFi publik; dashboard tidak punya login.
+Jalankan perintah dari folder proyek setelah mengisi `.env` dan menyiapkan `config.json`. Kedua cara di bawah memakai Python bawaan tanpa paket tambahan.
+
+### Server bawaan dashboard
+
+```powershell
+python dashboard.py --serve
+```
+
+Buka [http://localhost:8765](http://localhost:8765). Tombol **Refresh** langsung mengecek ulang akun. Server juga memperbarui data otomatis sesuai `refresh_minutes` di `config.json`. Kalau port 8765 sudah dipakai, tambahkan `--port 8080` dan buka [http://localhost:8080](http://localhost:8080). Jalankan `python dashboard.py --help` untuk melihat opsi lainnya.
+
+### Server HTML statis
+
+```powershell
+python dashboard.py
+python -m http.server 8000 --bind 127.0.0.1 --directory output
+```
+
+Buka [http://localhost:8000](http://localhost:8000). Kalau port 8000 sudah dipakai, ganti dengan `8080` lalu buka [http://localhost:8080](http://localhost:8080). Untuk mengambil data baru, jalankan lagi `python dashboard.py` di terminal lain dari folder proyek, lalu klik **Refresh** atau muat ulang halaman. Server HTML bisa tetap berjalan.
+
+Tekan **Ctrl+C** di terminal tempat server berjalan untuk menghentikannya. Di macOS dan Linux, gunakan `python3` jika perintah `python` tidak tersedia.
+
+### Buka dari HP di WiFi yang sama
+
+1. Sambungkan laptop dan HP ke WiFi yang sama. Cari alamat IP lokal laptop:
+   - **Windows** — buka PowerShell, jalankan `ipconfig`, lalu cari **IPv4 Address** di bagian **Wireless LAN adapter Wi-Fi**. Kalau laptop memakai kabel LAN, lihat bagian **Ethernet adapter** yang aktif.
+   - **macOS** — buka **System Settings → Wi-Fi → Details → TCP/IP**, lalu lihat **IP Address**.
+   - **Linux** — jalankan `ip -4 addr`, lalu cari alamat setelah `inet` pada antarmuka WiFi atau Ethernet yang aktif. Abaikan antarmuka `lo` (`127.0.0.1`).
+2. Jika server sudah berjalan, hentikan dulu dengan **Ctrl+C**. Jalankan kembali dengan salah satu perintah berikut:
+
+   **Server bawaan dashboard**
+
+   ```powershell
+   python dashboard.py --serve --host 0.0.0.0
+   ```
+
+   **Server HTML statis**
+
+   ```powershell
+   python dashboard.py
+   python -m http.server 8000 --bind 0.0.0.0 --directory output
+   ```
+
+3. Di browser HP, pakai IP laptop dan port server. Kalau IP laptop `192.168.1.23`, buka [http://192.168.1.23:8765](http://192.168.1.23:8765) untuk server dashboard atau [http://192.168.1.23:8000](http://192.168.1.23:8000) untuk server HTML statis.
+
+Gunakan WiFi pribadi karena dashboard tidak punya login.
 
 ## Keamanan
 
