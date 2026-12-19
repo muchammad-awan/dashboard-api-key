@@ -4,6 +4,29 @@ Semua kuota, saldo, dan status API key dalam **satu dashboard**. Satu skrip Pyth
 
 *English: one dashboard for all your AI API keys' quota/balance. Single stdlib-only Python script, config-driven.*
 
+## Tampilan
+
+Tema gelap bergaya HUD dengan tombol di bawah ringkasan:
+
+- **Orbit** (bawaan): peta dengan satu node per akun, jalur data berkedip, hub di tengah yang berubah warna sesuai kondisi. Di layar HP peta diganti dua gaya: **Tangga** atau **Bagan** (pohon).
+- **Kartu**: satu kartu per limit (cincin persen, status, hitung mundur reset, dan bagan mini), dikelompokkan per provider. Bisa diatur **rentang** bagan (24 jam / 7 hari / 30 hari), **filter** provider, dan **urutan** (paling sedikit / paling banyak).
+- **Modal detail**: klik node atau kartu mana pun. Isinya satu panel per limit: persen, status, waktu reset + hitung mundur, nilai sekarang / terendah / rata-rata, dan bagan besar yang bisa di-hover. Pindah antar akun dengan tombol panah, panah keyboard, atau geser di HP.
+- Panel **Reset berikutnya** (timeline hitung mundur) dan **Status akun** di bagian bawah. Pilihan tampilan diingat di browser.
+- **Ganti nama akun**: buka kartu, klik ikon ✎ di samping nama, ketik nama baru, Enter. Kosongkan lalu simpan untuk kembali ke nama asli. Dengan `--serve` nama tersimpan di `output/names.json` (`config.json` dan riwayat grafik tidak berubah). Tanpa `--serve` (file dibuka langsung) nama hanya tersimpan di browser itu. Catatan: dengan `--host 0.0.0.0`, siapa pun di WiFi yang sama bisa mengganti nama.
+- Tema **Gelap** (bawaan) dan **Terang**: tombolnya ada di baris tombol, pilihannya diingat di browser.
+
+Bagan memakai `output/history.csv`, yang bertambah satu baris per limit setiap dashboard diperbarui (30 hari terakhir ditampilkan). Saat baru dipakai, bagan masih kosong dan terisi seiring update berjalan.
+
+Warna: hijau > 50%, kuning 21-50%, merah <= 20%, biru = hanya info (saldo / key valid), merah putus-putus = gagal dicek. Mood di tengah peta: *Normal*, *Peringatan* (ada yang <= 30% atau gagal), *Kritis* (ada yang <= 10%).
+
+Opsi tampilan di `config.json` (semuanya opsional):
+
+```json
+{ "title": "Kuota AI Saya", "hub_name": "BUDI", "hub_image": "logo.png", "accounts": [ ... ] }
+```
+
+`title` = judul halaman (kata terakhir diberi gradasi), `hub_name` = label di tengah peta, `hub_image` = gambar bulat di tengah (png/jpg/svg/webp, maks 2 MB, path relatif ke folder skrip atau absolut). `boot_intro` = `false` untuk mematikan layar pembuka "SYSTEM ONLINE" (hanya tampil sekali per tab browser, bisa diklik untuk dilewati). Pakai nama akun yang unik, karena riwayat dicocokkan lewat nama akun + nama limit.
+
 ## Provider yang didukung
 
 | Provider (`provider`) | Yang ditampilkan | Sumber |
@@ -32,6 +55,15 @@ cp config.example.json config.json
 python dashboard.py               # hasil: output/index.html (buka di browser)
 python dashboard.py --serve       # web server + auto-update, buka http://localhost:8765
 ```
+
+## Coba tampilan tanpa API key (mode demo)
+
+```bash
+python dashboard.py --demo           # hasil: output/demo/index.html
+python dashboard.py --demo --serve   # buka http://localhost:8765
+```
+
+Mode demo memakai data palsu: tidak butuh `.env`, `config.json`, maupun internet. Hasilnya ditulis ke `output/demo/`, terpisah dari output dan `history.csv` asli.
 
 `claude_code` dan `codex` tidak butuh key di `.env`; keduanya membaca login CLI yang sudah ada (`~/.claude/.credentials.json` dan `~/.codex/auth.json`). Di macOS, login Claude Code disimpan di Keychain sehingga `claude_code` belum bisa dibaca.
 
