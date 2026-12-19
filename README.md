@@ -4,6 +4,8 @@ Semua kuota, saldo, dan status API key dalam **satu dashboard**. Satu skrip Pyth
 
 *English: one dashboard for all your AI API keys' quota/balance. Single stdlib-only Python script, config-driven.*
 
+<p align="center"><img src="docs/orbit-gelap.png" alt="Dashboard API Key - tema gelap" width="49%"> <img src="docs/orbit-terang.png" alt="Dashboard API Key - tema terang" width="49%"></p>
+
 ## Tampilan
 
 Tema gelap bergaya HUD dengan tombol di bawah ringkasan:
@@ -42,6 +44,21 @@ Opsi tampilan di `config.json` (semuanya opsional):
 
 ⚠️ Endpoint "tidak resmi" bisa berubah atau berhenti bekerja kapan saja.
 
+## Persiapan: pasang Python dan Git
+
+Butuh **Python 3.8+** (tanpa library tambahan) dan Git. Cek dulu: `python --version` dan `git --version`.
+
+**Windows** (PowerShell):
+
+```powershell
+winget install -e --id Python.Python.3.12
+winget install -e --id Git.Git
+```
+
+Setelah itu **tutup dan buka lagi PowerShell**. Kalau `python` masih tidak dikenali, matikan alias Microsoft Store di *Settings → Apps → Advanced app settings → App execution aliases* (matikan `python.exe` dan `python3.exe`). Alternatif tanpa winget: unduh dari [python.org/downloads](https://www.python.org/downloads/) dan centang **Add python.exe to PATH** saat memasang.
+
+**macOS**: `brew install python git`. **Debian/Ubuntu**: `sudo apt install python3 git`, lalu pakai `python3` sebagai ganti `python`.
+
 ## Mulai cepat
 
 ```bash
@@ -62,6 +79,10 @@ python dashboard.py --serve       # web server + auto-update, buka http://localh
 python dashboard.py --demo           # hasil: output/demo/index.html
 python dashboard.py --demo --serve   # buka http://localhost:8765
 ```
+
+Lalu buka **http://localhost:8765**. Yang bisa dicoba: tombol Orbit/Kartu, Gelap/Terang, klik node untuk detail dan grafik, ✎ untuk ganti nama, dan perkecil jendela untuk tampilan HP.
+
+<p align="center"><img src="docs/detail-gelap.png" alt="Detail akun" width="60%"> <img src="docs/hp-gelap.png" alt="Tampilan HP" width="22%"></p>
 
 Mode demo memakai data palsu: tidak butuh `.env`, `config.json`, maupun internet. Hasilnya ditulis ke `output/demo/`, terpisah dari output dan `history.csv` asli.
 
